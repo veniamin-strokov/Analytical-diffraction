@@ -40,6 +40,8 @@ def plot_field_scaterring(S_th, S_ph = None, PlotParam = None, Polarization = No
         mask = np.asarray(theta, dtype=bool)
         mask = True
 
+    line_styles = PlotParam.line_styles if PlotParam is not None else ['-']
+
     if S_th.ndim == 1:
         if S_ph is None:
             y_values = np.abs(S_th)
@@ -51,9 +53,9 @@ def plot_field_scaterring(S_th, S_ph = None, PlotParam = None, Polarization = No
         max_visible_values = y_values[mask].max()
 
         if PlotParam is not None:
-            ax.plot(theta, y_values, linestyle='-', linewidth=1.5, label=PlotParam.experiments.label)
+            ax.plot(theta, y_values, linestyle=line_styles[0], linewidth=1.5, label=PlotParam.experiments.label)
         else:
-            ax.plot(theta, y_values, linestyle='-', linewidth=1.5)
+            ax.plot(theta, y_values, linestyle=line_styles[0], linewidth=1.5)
     elif S_th.ndim == 2:
         max_visible_values = 0.0
         for i in range(S_th.shape[0]):
@@ -66,10 +68,11 @@ def plot_field_scaterring(S_th, S_ph = None, PlotParam = None, Polarization = No
             y_values = np.roll(y_values, num_points // 2)
             max_visible_values = max(max_visible_values, y_values[mask].max())
             
+            style = line_styles[i % len(line_styles)]
             if PlotParam is not None:
-                ax.plot(theta, y_values, linestyle='-', linewidth=1.5, label=PlotParam.experiments[i].label)
+                ax.plot(theta, y_values, linestyle=style, linewidth=1.5, label=PlotParam.experiments[i].label)
             else:
-                ax.plot(theta, y_values, linestyle='-', linewidth=1.5)
+                ax.plot(theta, y_values, linestyle=style, linewidth=1.5)
     else:
         assert False, "cant plot array with ndim>2"
 

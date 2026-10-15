@@ -127,6 +127,8 @@ class PlotingParameters:
     experiments: BodyParameters
     polarization: str
 
+    line_styles: list
+
     def __init__(self, Experiments,
                  Title = None,
                  LegendTitle = None,
@@ -135,7 +137,8 @@ class PlotingParameters:
                  FontSize = 8,
                  ShowTicklabels = False,
                  Polarization = None,
-                 AngleLimits = None):
+                 AngleLimits = None,
+                 LineStyles = '-'):
 
         self.experiments = Experiments
         self.font_size = FontSize
@@ -155,3 +158,9 @@ class PlotingParameters:
         self.polarization = Polarization
 
         self.angle_limits = AngleLimits
+
+        if isinstance(LineStyles, str):
+            LineStyles = [LineStyles]
+        LineStyles = list(LineStyles)
+        assert len(LineStyles) > 0, 'LineStyles must not be empty'
+        self.line_styles = LineStyles
