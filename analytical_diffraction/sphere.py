@@ -44,16 +44,50 @@ def assoc_legendre_derivative_vectorized(n: int, m: int, x: np.ndarray) -> np.nd
 
 
 
-def _calculate_R_for_conducting_center(k, eps, r, n_max = 128):
-        
-    arg_R = k * np.sqrt(eps[1]) * r[0]
-    Orders = np.arange(n_max)
+def _riccati_bessel(n_orders: int, z: complex):
+    """psi, psi', xi, xi' for orders 0..n_orders-1, one Bessel evaluation per kind."""
+    z = complex(z)
+    if z == 0:
+        zeros = np.zeros(n_orders, dtype=np.complex128)
+        return zeros, zeros.copy(), zeros.copy(), zeros.copy()
 
-    R_m = - psi(Orders, arg_R) / xi(Orders, arg_R)
-    R_e = - psi_derivative(Orders, arg_R) / xi_derivative(Orders, arg_R)
+    orders = np.arange(n_orders)
+    j = sp.spherical_jn(orders, z)
+    h = sp.hankel1(orders + 0.5, z) * np.sqrt(np.pi / (2.0 * z))
+
+    psi_n = z * j
+    xi_n = z * h
+
+    # (z f_n)' = z f_{n-1} - n f_n
+    dpsi_n = np.empty_like(psi_n)
+    dxi_n = np.empty_like(xi_n)
+    dpsi_n[0] = np.cos(z)
+    dxi_n[0] = np.exp(1j * z)
+    dpsi_n[1:] = z * j[:-1] - orders[1:] * j[1:]
+    dxi_n[1:] = z * h[:-1] - orders[1:] * h[1:]
+
+    return psi_n, dpsi_n, xi_n, dxi_n
+
+
+def _series_length(body: BodyParameters, k: float, n_max: int) -> int:
+    """Number of orders to evaluate: Wiscombe's criterion for the outer size
+    parameter, extended by the largest inner argument |k sqrt(eps) r|, capped at n_max."""
+    x_outer = abs(k * np.sqrt(body.eps[-1]) * body.r[-1])
+    x_inner = k * np.max(np.abs(np.sqrt(body.eps))) * body.r[-1]
+    n_stop = max(x_outer + 4.0 * x_outer ** (1.0 / 3.0) + 2.0, x_inner) + 15
+    return int(min(n_max, np.ceil(n_stop) + 1))
+
+
+def _calculate_R_for_conducting_center(k, eps, r, n_max = 128):
+
+    arg_R = k * np.sqrt(eps[1]) * r[0]
+    psi_R, dpsi_R, xi_R, dxi_R = _riccati_bessel(n_max, arg_R)
+
+    R_m = - psi_R / xi_R
+    R_e = - dpsi_R / dxi_R
 
     return R_m, R_e
-    
+
 def _calculate_R_for_dielectric_center(k, eps, r, n_max = 128):
 
     R_m = np.zeros(n_max, dtype=np.complex128)
@@ -64,22 +98,31 @@ def _calculate_R_for_dielectric_center(k, eps, r, n_max = 128):
     if(abs(arg_R1 - arg_R0) < 1e-14):
         return R_m, R_e
 
-    Orders = np.arange(n_max)
-    psi_R0 = psi(Orders, arg_R0)
-    psi_R1 = psi(Orders, arg_R1)
-    dpsi_R0 = psi_derivative(Orders, arg_R0)
-    dpsi_R1 = psi_derivative(Orders, arg_R1)
-    
+    psi_R0, dpsi_R0, _, _ = _riccati_bessel(n_max, arg_R0)
+    psi_R1, dpsi_R1, xi_R1, dxi_R1 = _riccati_bessel(n_max, arg_R1)
+
     numerator = np.sqrt(eps[1]) * dpsi_R1 * psi_R0 - np.sqrt(eps[0]) * psi_R1 * dpsi_R0
-    denominator = np.sqrt(eps[0]) * xi(Orders, arg_R1) * dpsi_R0 - np.sqrt(eps[1]) * xi_derivative(Orders, arg_R1) * psi_R0
+    denominator = np.sqrt(eps[0]) * xi_R1 * dpsi_R0 - np.sqrt(eps[1]) * dxi_R1 * psi_R0
     np.divide(numerator, denominator, where=denominator != 0, out=R_m)
 
     numerator = np.sqrt(eps[0]) * dpsi_R1 * psi_R0 - np.sqrt(eps[1]) * psi_R1 * dpsi_R0
-    denominator = np.sqrt(eps[1]) * xi(Orders, arg_R1) * dpsi_R0 - np.sqrt(eps[0]) * xi_derivative(Orders, arg_R1) * psi_R0
+    denominator = np.sqrt(eps[1]) * xi_R1 * dpsi_R0 - np.sqrt(eps[0]) * dxi_R1 * psi_R0
     np.divide(numerator, denominator, where=denominator != 0, out=R_e)
 
     return R_m, R_e
-    
+
+
+def _propagate(T: np.ndarray, A: np.ndarray, B: np.ndarray) -> None:
+    """In place T[n] <- B[n]^-1 A[n] T[n] for every order; orders with singular B keep T[n]."""
+    det = B[:, 0, 0] * B[:, 1, 1] - B[:, 0, 1] * B[:, 1, 0]
+    regular = det != 0
+    B_inv = np.empty_like(B)
+    B_inv[:, 0, 0] = B[:, 1, 1]
+    B_inv[:, 0, 1] = -B[:, 0, 1]
+    B_inv[:, 1, 0] = -B[:, 1, 0]
+    B_inv[:, 1, 1] = B[:, 0, 0]
+    B_inv[regular] /= det[regular, None, None]
+    T[regular] = B_inv[regular] @ A[regular] @ T[regular]
 
 
 def calculate_coefficients(
@@ -97,64 +140,60 @@ def calculate_coefficients(
     D_e = np.zeros(n_max, dtype=np.complex128)
     D_m = np.zeros(n_max, dtype=np.complex128)
 
-    T_e = np.broadcast_to(np.eye(2, dtype=np.complex128), (n_max, 2, 2)).copy()
-    T_m = np.broadcast_to(np.eye(2, dtype=np.complex128), (n_max, 2, 2)).copy()
+    n_use = _series_length(body, k, n_max)
 
-    Orders = np.arange(n_max)
+    T_e = np.broadcast_to(np.eye(2, dtype=np.complex128), (n_use, 2, 2)).copy()
+    T_m = np.broadcast_to(np.eye(2, dtype=np.complex128), (n_use, 2, 2)).copy()
+
     for i in range(1, layers_number):
 
         if(abs(eps[i] - eps[i + 1]) < 1e-14):
             continue
 
-        arg_A = k * np.sqrt(eps[i]) * r[i]
-        arg_B = k * np.sqrt(eps[i + 1]) * r[i]
-            
-        A_m = np.array([
-            [                             psi(Orders, arg_A),                              xi(Orders, arg_A)],
-            [np.sqrt(eps[i]) * psi_derivative(Orders, arg_A), np.sqrt(eps[i]) * xi_derivative(Orders, arg_A)]
-        ], dtype=np.complex128)
+        sqrt_A = np.sqrt(eps[i])
+        sqrt_B = np.sqrt(eps[i + 1])
+        psi_A, dpsi_A, xi_A, dxi_A = _riccati_bessel(n_use, k * sqrt_A * r[i])
+        psi_B, dpsi_B, xi_B, dxi_B = _riccati_bessel(n_use, k * sqrt_B * r[i])
 
-        A_m = A_m.transpose(2, 0, 1)
+        A_m = np.empty((n_use, 2, 2), dtype=np.complex128)
+        A_m[:, 0, 0] = psi_A
+        A_m[:, 0, 1] = xi_A
+        A_m[:, 1, 0] = sqrt_A * dpsi_A
+        A_m[:, 1, 1] = sqrt_A * dxi_A
 
-        A_e = A_m.copy()    
+        A_e = A_m.copy()
         A_e[:, 0, :] *= eps[i]  # A_e is A_m with first row multiplied by eps[i]
 
-        B_m = np.array([
-            [                                 psi(Orders, arg_B),                                  xi(Orders, arg_B)],
-            [np.sqrt(eps[i + 1]) * psi_derivative(Orders, arg_B), np.sqrt(eps[i + 1]) * xi_derivative(Orders, arg_B)]
-        ], dtype=np.complex128)
-            
-        B_m = B_m.transpose(2, 0, 1)
+        B_m = np.empty((n_use, 2, 2), dtype=np.complex128)
+        B_m[:, 0, 0] = psi_B
+        B_m[:, 0, 1] = xi_B
+        B_m[:, 1, 0] = sqrt_B * dpsi_B
+        B_m[:, 1, 1] = sqrt_B * dxi_B
 
-        B_e = B_m.copy()    
+        B_e = B_m.copy()
         B_e[:, 0, :] *= eps[i + 1]  # B_e is B_m with first row multiplied by eps[i + 1]
 
-        for n in range(1, n_max):
-            try:
-                T_m[n] = np.linalg.solve(B_m[n], A_m[n]) @ T_m[n]
-                T_e[n] = np.linalg.solve(B_e[n], A_e[n]) @ T_e[n]
-            except np.linalg.LinAlgError:
-                # B is singular at this order — boundary condition is degenerate,
-                # leave T[n] unchanged (identity propagation for this layer)
-                pass
-    
+        _propagate(T_m, A_m, B_m)
+        _propagate(T_e, A_e, B_e)
+
     if(conducting_core):
-        R_m, R_e = _calculate_R_for_conducting_center(k, eps, r, n_max)
+        R_m, R_e = _calculate_R_for_conducting_center(k, eps, r, n_use)
     else:
-        R_m, R_e = _calculate_R_for_dielectric_center(k, eps, r, n_max)
+        R_m, R_e = _calculate_R_for_dielectric_center(k, eps, r, n_use)
 
-    converged_at = n_max - 1
-    for n in range(1, n_max):
-        c_n = (1j ** (n - 1)) / (k ** 2) * (2 * n + 1) / (n * (n + 1))
-        
-        D_e[n] = c_n * (T_e[n][1, 0] + T_e[n][1, 1] * R_e[n]) / (T_e[n][0, 0] + T_e[n][0, 1] * R_e[n])
-        D_m[n] = c_n * (T_m[n][1, 0] + T_m[n][1, 1] * R_m[n]) / (T_m[n][0, 0] + T_m[n][0, 1] * R_m[n])
+    n = np.arange(1, n_use)
+    c_n = (1j ** (n - 1)) / (k ** 2) * (2 * n + 1) / (n * (n + 1))
+    T_e, T_m, R_e, R_m = T_e[1:], T_m[1:], R_e[1:], R_m[1:]
+    D_e[1:n_use] = c_n * (T_e[:, 1, 0] + T_e[:, 1, 1] * R_e) / (T_e[:, 0, 0] + T_e[:, 0, 1] * R_e)
+    D_m[1:n_use] = c_n * (T_m[:, 1, 0] + T_m[:, 1, 1] * R_m) / (T_m[:, 0, 0] + T_m[:, 0, 1] * R_m)
 
-        # if absolute value of D becomes very small -> stop loop
-        if  np.abs(D_e[n]) < threshold or \
-            np.abs(D_m[n]) < threshold :
-            converged_at = n
-            break
+    # truncate at the first order where either coefficient becomes negligible
+    converged_at = n_use - 1
+    small = (np.abs(D_e[1:n_use]) < threshold) | (np.abs(D_m[1:n_use]) < threshold)
+    if np.any(small):
+        converged_at = int(np.argmax(small)) + 1
+        D_e[converged_at + 1:] = 0
+        D_m[converged_at + 1:] = 0
 
     return D_e, D_m, converged_at
 

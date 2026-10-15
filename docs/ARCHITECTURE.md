@@ -28,7 +28,7 @@ There is no composite "experiment" type: an experiment is the *action* `calculat
 
 ### `sphere.py`
 All direct-problem physics. Key functions:
-- `calculate_coefficients(body, k)` → `(D_e, D_m, N)` — Mie scattering coefficients via transfer-matrix method. Builds T-matrices layer by layer, applies inner boundary condition (conducting or dielectric core), stops when series converges. Takes an explicit scalar `k`.
+- `calculate_coefficients(body, k)` → `(D_e, D_m, N)` — Mie scattering coefficients via transfer-matrix method. Builds T-matrices layer by layer, applies inner boundary condition (conducting or dielectric core), stops when series converges. The series length is chosen per call from the size parameters (Wiscombe criterion extended by the largest inner argument), with `n_max` as the upper bound. Takes an explicit scalar `k`.
 - `calculate_S(body, observation)` → `(S_th, S_ph)`, each shape `(n_wavelengths, n_angles)` — far-field scattering amplitudes at the given wavelengths and arbitrary angles. The angle axis is fully vectorized (matmul over the series); the wavelength loop is unavoidable (k-dependent), but the angle-dependent Legendre terms are computed once and reused across wavelengths. θ=0 and θ=π are handled by asymptotic formulas via boolean masks (the general term is singular there) — automatic and invisible to the caller. No mirror-symmetry optimization: every angle is computed directly, so `S(2π−θ) = −S(θ)` holds as true physics rather than a copied half.
 - `calculate_electric_field_far(body, observation)` — far-field E field, shape `(n_wavelengths, n_angles)`.
 - `calculate_electric_field_close_vectorized(body, k, limits)` — near-field E on a 2D grid; uses disk cache (`.npz`) for expensive angular-function arrays.
