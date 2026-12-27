@@ -7,6 +7,7 @@ name = "analytical-diffraction"
 version = "0.1.0"
 description = "Mie-theory electromagnetic scattering simulation and inverse design of multilayer spheres."
 readme = "README.md"
+authors = [{ name = "Veniamin Strokov", email = "ben.strokov@gmail.com" }]
 requires-python = ">=3.10"
 dependencies = ["numpy", "scipy", "matplotlib"]
 
